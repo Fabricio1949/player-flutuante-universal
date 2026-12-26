@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Player Flutuante Universal (Sticky Mini-Player)
 // @namespace    https://github.com/Fabricio1949/player-flutuante-universal
-// @version      1.13.5
+// @version      1.13.6
 // @description  Transforma vídeos estáticos, embeds e players antigos (JW Player, iframes, HTML5) em miniatura flutuante ao rolar a página. Arrastável e redimensionável. Roda também dentro de iframes para medir o vídeo real e cortar bordas pretas.
 // @author       Fabricio1949
 // @homepageURL  https://github.com/Fabricio1949/player-flutuante-universal
@@ -401,11 +401,12 @@
         'wistia', 'vidyard', 'brightcove', 'mediadelivery.net'];
 
     // Iframes incorporados que NÃO são player de vídeo: mapa interativo
-    // (localização de tribunal/empresa no rodapé da página) e post de rede
+    // (localização de tribunal/empresa no rodapé da página), post de rede
     // social embutido na notícia (bônus ilustrativo, com legenda e UI da
-    // rede). Flutuar isso só atrapalha e ainda rouba o lugar do vídeo
+    // rede) e tabela/gráfico interativo (Flourish, Datawrapper etc.).
+    // Flutuar isso só atrapalha e ainda rouba o lugar do vídeo
     // principal da página.
-    const NON_VIDEO_EMBED = /(google\.[a-z.]+\/maps|maps\.google|openstreetmap\.org\/export\/embed|mapbox\.com|bing\.com\/maps|instagram\.com\/(p|reel|tv)\/[^/]+\/embed|platform\.twitter\.com|twitter\.com\/widgets|x\.com\/widgets|facebook\.com\/plugins\/post|threads\.net\/@[^/]+\/post)/i;
+    const NON_VIDEO_EMBED = /(google\.[a-z.]+\/maps|maps\.google|openstreetmap\.org\/export\/embed|mapbox\.com|bing\.com\/maps|instagram\.com\/(p|reel|tv)\/[^/]+\/embed|platform\.twitter\.com|twitter\.com\/widgets|x\.com\/widgets|facebook\.com\/plugins\/post|threads\.net\/@[^/]+\/post|flo\.uri\.sh|flourish\.studio|datawrapper|infogram\.com|public\.tableau\.com)/i;
 
     function attrText(el) {
         const cls = typeof el.className === 'string' ? el.className : '';
@@ -482,6 +483,13 @@
             // desconhecido costuma ser post embutido, não player: penalidade
             // forte para o tamanho grande não ganhar sozinho do vídeo real.
             score += (ratio >= 1.5 && ratio <= 2.0) ? 10 : -35;
+            // O agente dentro do iframe achou um vídeo de verdade lá
+            // dentro: prova mais forte que host conhecido ou formato.
+            // Sem isto, player de host desconhecido e proporção fora do
+            // 16:9 (ex.: 375x181) ficava abaixo da nota mínima e nunca
+            // flutuava.
+            const fi = frameInfo.get(el);
+            if (fi && fi.hasVideo) score += 50;
         } else {
             score += 10; // object/embed (players antigos)
         }
@@ -1089,7 +1097,7 @@
             }
             const ratio = paneRatio || pictureRatio(v);
             if (DEBUG) console.log('[Player Flutuante/frame] proporção', ratio.toFixed(3), 'flutuando:', floating, v);
-            post({ type: 'info', ratio });
+            post({ type: 'info', ratio, hasVideo: true });
         }
 
         window.addEventListener('message', (e) => {
@@ -1104,7 +1112,7 @@
                 });
                 tick();
             } else if (e.source !== window.parent && d.type === 'info' && typeof d.ratio === 'number' && !mainVideo()) {
-                post({ type: 'info', ratio: d.ratio }); // iframe aninhado: repassa para cima
+                post({ type: 'info', ratio: d.ratio, hasVideo: !!d.hasVideo }); // iframe aninhado: repassa para cima
             }
         });
         document.addEventListener('loadedmetadata', tick, true);
@@ -1583,7 +1591,7 @@
         let frame = [activeTarget, mediaCache].find(x => x && x.tagName === 'IFRAME' && x.contentWindow === e.source);
         if (!frame) frame = collectMedia(document, []).find(x => x.tagName === 'IFRAME' && x.contentWindow === e.source);
         if (!frame) return;
-        frameInfo.set(frame, { ratio: d.ratio });
+        frameInfo.set(frame, { ratio: d.ratio, hasVideo: !!d.hasVideo });
         if (frame === activeTarget) refreshRatio();
     });
 
