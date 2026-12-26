@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Player Flutuante Universal (Sticky Mini-Player)
 // @namespace    https://github.com/Fabricio1949/player-flutuante-universal
-// @version      1.13.2
+// @version      1.13.3
 // @description  Transforma vídeos estáticos, embeds e players antigos (JW Player, iframes, HTML5) em miniatura flutuante ao rolar a página. Arrastável e redimensionável. Roda também dentro de iframes para medir o vídeo real e cortar bordas pretas.
 // @author       Fabricio1949
 // @homepageURL  https://github.com/Fabricio1949/player-flutuante-universal
@@ -400,6 +400,13 @@
         'jwplatform.com', 'jwplayer.com', 'twitch.tv', 'streamable.com', 'facebook.com/plugins/video',
         'wistia', 'vidyard', 'brightcove', 'mediadelivery.net'];
 
+    // Iframes incorporados que NÃO são player de vídeo: mapa interativo
+    // (localização de tribunal/empresa no rodapé da página) e post de rede
+    // social embutido na notícia (bônus ilustrativo, com legenda e UI da
+    // rede). Flutuar isso só atrapalha e ainda rouba o lugar do vídeo
+    // principal da página.
+    const NON_VIDEO_EMBED = /(google\.[a-z.]+\/maps|maps\.google|openstreetmap\.org\/export\/embed|mapbox\.com|bing\.com\/maps|instagram\.com\/(p|reel|tv)\/[^/]+\/embed|platform\.twitter\.com|twitter\.com\/widgets|x\.com\/widgets|facebook\.com\/plugins\/post|threads\.net\/@[^/]+\/post)/i;
+
     function attrText(el) {
         const cls = typeof el.className === 'string' ? el.className : '';
         return (el.id || '') + ' ' + cls;
@@ -461,11 +468,20 @@
         } else if (el.tagName === 'IFRAME') {
             const src = (el.src || el.getAttribute('data-src') || '').toLowerCase();
             if (AD_HOSTS.some(h => src.includes(h))) return -Infinity;
+            if (NON_VIDEO_EMBED.test(src)) return -Infinity;
+            // Título do iframe denuncia mapa mesmo com src genérico
+            // (ex.: "Localização do ... no Google Maps").
+            const title = (el.getAttribute('title') || '').toLowerCase();
+            if (/\b(mapa|maps|localiza[çc][ãa]o|location)\b/.test(title) &&
+                !PLAYER_HOSTS.some(h => src.includes(h))) return -Infinity;
             if (PLAYER_HOSTS.some(h => src.includes(h))) score += 35;
             else if (/player|video|embed|stream/.test(src)) score += 10;
             if (el.hasAttribute('allowfullscreen')) score += 10;
             const ratio = rect.width / rect.height;
-            score += (ratio >= 1.5 && ratio <= 2.0) ? 10 : -15;       // formato de vídeo (16:9)
+            // Formato de vídeo (16:9). Quadrado/retrato em iframe de host
+            // desconhecido costuma ser post embutido, não player: penalidade
+            // forte para o tamanho grande não ganhar sozinho do vídeo real.
+            score += (ratio >= 1.5 && ratio <= 2.0) ? 10 : -35;
         } else {
             score += 10; // object/embed (players antigos)
         }
