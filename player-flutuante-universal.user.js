@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Player Flutuante Universal (Sticky Mini-Player)
 // @namespace    https://github.com/Fabricio1949/player-flutuante-universal
-// @version      1.13.4
+// @version      1.13.5
 // @description  Transforma vídeos estáticos, embeds e players antigos (JW Player, iframes, HTML5) em miniatura flutuante ao rolar a página. Arrastável e redimensionável. Roda também dentro de iframes para medir o vídeo real e cortar bordas pretas.
 // @author       Fabricio1949
 // @homepageURL  https://github.com/Fabricio1949/player-flutuante-universal
@@ -1028,6 +1028,12 @@
     // proporção real para a página principal, que é quem controla o tamanho da miniatura.
     function runFrameAgent() {
         let floating = false;
+        // Proporção do painel do player quando ele NÃO acompanha o tamanho
+        // do iframe (ex.: PoWa/Arc com vídeo vertical: painel fixo 16:9 no
+        // topo). Sem isto, a página de fora dimensiona a miniatura pela
+        // proporção intrínseca do vídeo (vertical), o painel continua
+        // 16:9 no topo e o resto da miniatura vira faixa preta gigante.
+        let paneRatio = null;
 
         function mainVideo() {
             let best = null, bestArea = 200 * 110;
@@ -1067,7 +1073,21 @@
                 v.style.removeProperty('object-view-box');
                 v.__usfpApplied = false;
             }
-            const ratio = pictureRatio(v);
+            // Se flutuando o elemento do vídeo não preenche o iframe, o
+            // painel do player tem proporção própria: é ela que a
+            // miniatura deve ter. Trava (latch) até restaurar, senão ao
+            // voltar ao tamanho do painel o vídeo preenche de novo e a
+            // proporção intrínseca faria a miniatura oscilar.
+            if (floating) {
+                const vr = v.getBoundingClientRect();
+                if (vr.width > 50 && vr.height > 50 &&
+                    (vr.height < innerHeight * 0.85 || vr.width < innerWidth * 0.85)) {
+                    paneRatio = vr.width / vr.height;
+                }
+            } else {
+                paneRatio = null;
+            }
+            const ratio = paneRatio || pictureRatio(v);
             if (DEBUG) console.log('[Player Flutuante/frame] proporção', ratio.toFixed(3), 'flutuando:', floating, v);
             post({ type: 'info', ratio });
         }
@@ -1132,6 +1152,14 @@
         }
         const v = videoOf(target);
         if (v && v.videoWidth > 0 && v.videoHeight > 0) {
+            // Painel fixo que não acompanha a miniatura (vídeo vertical em
+            // painel 16:9): vale a proporção do elemento, não a intrínseca.
+            const vr = v.getBoundingClientRect();
+            const tr = target.getBoundingClientRect();
+            if (activeTarget === target && vr.width > 50 && vr.height > 50 &&
+                (vr.height < tr.height * 0.85 || vr.width < tr.width * 0.85)) {
+                return Math.max(0.56, Math.min(2.4, vr.width / vr.height));
+            }
             return Math.max(0.56, Math.min(2.4, pictureRatio(v)));
         }
         const r = target.getBoundingClientRect();
