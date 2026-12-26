@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Player Flutuante Universal (Sticky Mini-Player)
 // @namespace    https://github.com/Fabricio1949/player-flutuante-universal
-// @version      1.13.1
+// @version      1.13.2
 // @description  Transforma vídeos estáticos, embeds e players antigos (JW Player, iframes, HTML5) em miniatura flutuante ao rolar a página. Arrastável e redimensionável. Roda também dentro de iframes para medir o vídeo real e cortar bordas pretas.
 // @author       Fabricio1949
 // @homepageURL  https://github.com/Fabricio1949/player-flutuante-universal
@@ -16,9 +16,13 @@
 (function() {
     'use strict';
 
-    // Sites que já têm mini player próprio (o nativo é melhor): o script não faz nada neles.
+    // Sites que já têm mini player próprio (o nativo é melhor): o script não faz nada neles
+    // quando são a página principal. Mas incorporados (embed) em outro site — ex.: vídeo
+    // do YouTube ancorado numa notícia — quem flutua é a página de fora, e o agente
+    // dentro do iframe precisa rodar para encolher os controles gigantes do embed.
     // Para incluir outro site, adicione o domínio aqui.
-    if (/(^|\.)(youtube\.com|youtube-nocookie\.com|twitch\.tv|netflix\.com)$/i.test(location.hostname)) return;
+    if (window.top === window.self &&
+        /(^|\.)(youtube\.com|youtube-nocookie\.com|twitch\.tv|netflix\.com)$/i.test(location.hostname)) return;
 
     // true = mostra no console (F12) a nota de cada candidato e o que o corte automático detectou
     // (dica: no console, escolha o contexto do iframe no seletor "top" para ver os logs de dentro dele)
@@ -731,7 +735,13 @@
                 font: parseFloat(cs.fontSize) || 0,
                 pad: [cs.paddingTop, cs.paddingRight, cs.paddingBottom, cs.paddingLeft]
                     .map(v => parseFloat(v) || 0),
+                mar: [cs.marginTop, cs.marginRight, cs.marginBottom, cs.marginLeft]
+                    .map(v => parseFloat(v) || 0),
                 pos: cs.position,
+                // Botão centralizado (play grande): o offset é 50% e não
+                // pode encolher como px, senão sai do centro.
+                centered: Math.abs((r.left + r.right) / 2 - (areaRect.left + areaRect.right) / 2) < areaRect.width * 0.08 &&
+                          Math.abs((r.top + r.bottom) / 2 - (areaRect.top + areaRect.bottom) / 2) < areaRect.height * 0.12,
                 off: [cs.left, cs.top, cs.right, cs.bottom]
                     .map(v => (v === 'auto' ? null : parseFloat(v)))
             };
@@ -752,9 +762,24 @@
         set('padding-right', rec.pad[1]);
         set('padding-bottom', rec.pad[2]);
         set('padding-left', rec.pad[3]);
+        // Margem negativa centraliza botão grande (play central): encolhe
+        // junto, senão o botão menor sai do centro.
+        if (rec.mar) {
+            ['margin-top', 'margin-right', 'margin-bottom', 'margin-left'].forEach((p, i) => {
+                if (rec.mar[i]) el.style.setProperty(p, (rec.mar[i] * factor) + 'px', 'important');
+            });
+        }
+        if (rec.centered && (rec.pos === 'absolute' || rec.pos === 'fixed')) {
+            el.style.setProperty('left', `calc(50% - ${rec.w * factor / 2}px)`, 'important');
+            el.style.setProperty('top', `calc(50% - ${rec.h * factor / 2}px)`, 'important');
+            el.style.setProperty('right', 'auto', 'important');
+            el.style.setProperty('bottom', 'auto', 'important');
+            ['margin-top', 'margin-right', 'margin-bottom', 'margin-left'].forEach(p =>
+                el.style.setProperty(p, '0px', 'important'));
+        }
         // Offsets também encolhem, senão o botão encolhido fica na posição
         // do player grande (cortado na borda / barra no meio da miniatura).
-        if (rec.off && (rec.pos === 'absolute' || rec.pos === 'fixed')) {
+        if (!rec.centered && rec.off && (rec.pos === 'absolute' || rec.pos === 'fixed')) {
             // Só escala o lado da âncora (o offset menor): escalar top E
             // bottom de uma barra ancorada embaixo a descola do fundo.
             const [l, t, r, b] = rec.off;
@@ -799,7 +824,7 @@
             const rec = scaledOverlays.get(el);
             if (rec) { // já escalado: mantém (geometria atual é a visual)
                 candidates.push({ el, r: { width: rec.w, height: rec.h }, full: rec.full,
-                                  controlCount: 999 });
+                                  topBar: rec.topBar, controlCount: 999 });
                 return;
             }
             const r = rec ? { width: rec.w, height: rec.h,
@@ -810,7 +835,12 @@
             const full = r.height >= areaRect.height * 0.8;
             const bottomBar = !full && r.height <= areaRect.height * 0.65 &&
                 Math.abs(r.bottom - areaRect.bottom) < areaRect.height * 0.25;
-            if (!full && !bottomBar) return;
+            // Barra superior (ex.: .ytp-chrome-top do embed do YouTube, com
+            // legendas/configurações): mesma lógica da inferior, ancorada
+            // no topo. Sem isto só a barra de baixo encolhia.
+            const topBar = !full && !bottomBar && r.height <= areaRect.height * 0.65 &&
+                Math.abs(r.top - areaRect.top) < areaRect.height * 0.25;
+            if (!full && !bottomBar && !topBar) return;
             if (overlaps(r, areaRect) < r.width * r.height * 0.5) return;
             const controlSel =
                 'button, [role="button"], [class*="btn"], [class*="button"], ' +
@@ -823,7 +853,7 @@
                 });
             }
             if (controlCount < 2) return;
-            candidates.push({ el, r, full, controlCount });
+            candidates.push({ el, r, full, topBar, controlCount });
         });
         // Overlay de tela cheia (ex.: .jw-controls, com ícones centrais +
         // barra inferior) tem prioridade sobre a barra interna sozinha:
@@ -846,11 +876,11 @@
                 scaledOverlays.delete(el);
             }
         });
-        chosen.forEach(({ el, r, full }) => {
+        chosen.forEach(({ el, r, full, topBar }) => {
             let rec = scaledOverlays.get(el);
             if (!rec) {
                 rec = { style: el.getAttribute('style') || '',
-                        w: r.width, h: r.height, full,
+                        w: r.width, h: r.height, full, topBar: !!topBar,
                         wRatio: r.width / areaRect.width,
                         leftOff: r.left - areaRect.left,
                         topOff: r.top - areaRect.top,
@@ -867,7 +897,7 @@
             // Âncora explícita: overlay ancorado embaixo (ex.: .media-control
             // do Clappr/G1) crescia para cima ao aumentar a altura de layout
             // e a barra de progresso ia parar no topo da miniatura.
-            if (rec.full) {
+            if (rec.full || rec.topBar) {
                 el.style.setProperty('left', rec.leftOff + 'px', 'important');
                 el.style.setProperty('top', rec.topOff + 'px', 'important');
                 el.style.setProperty('right', 'auto', 'important');
@@ -880,7 +910,7 @@
             }
             el.style.setProperty('transform', `scale(${factor})`, 'important');
             el.style.setProperty('transform-origin',
-                rec.full ? '0 0' : '0 100%', 'important');
+                (rec.full || rec.topBar) ? '0 0' : '0 100%', 'important');
         });
         return chosen.length;
     }
@@ -906,7 +936,24 @@
             });
             scaledControls.clear();
         }
-        if (scaleOverlays(root, areaRect, factor) > 0) return 1;
+        if (scaleOverlays(root, areaRect, factor) > 0) {
+            // Botões avulsos fora do overlay escalado (ex.: o play central
+            // grande do embed) ainda encolhem individualmente; os de dentro
+            // do overlay já encolheram com ele e ficam de fora.
+            root.querySelectorAll('button, [role="button"]').forEach(el => {
+                if (hiddenExtras.has(el)) return;
+                for (const ov of scaledOverlays.keys()) {
+                    if (ov === el || ov.contains(el)) return;
+                }
+                const r = el.getBoundingClientRect();
+                if (r.width < 24 || r.height < 24 || r.width > 160 || r.height > 160) return;
+                if (overlaps(r, areaRect) < r.width * r.height * 0.5) return;
+                const label = elementLabel(el);
+                if (!CONTROL_WORDS.test(label) || EXTRA_WORDS.test(label)) return;
+                scaleElement(el, factor, areaRect, false);
+            });
+            return 1;
+        }
         let n = 0;
         const bars = root.querySelectorAll(
             '.vjs-control-bar, .jw-controlbar, .plyr__controls, .fp-controls, ' +

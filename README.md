@@ -37,5 +37,5 @@ publicadas aqui.
 
 ## Versão atual
 
-**v1.13.1** — ver o histórico de commits deste repositório para as mudanças
+**v1.13.2** — ver o histórico de commits deste repositório para as mudanças
 de cada versão.
