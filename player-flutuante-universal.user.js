@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Player Flutuante Universal (Sticky Mini-Player)
 // @namespace    https://github.com/Fabricio1949/player-flutuante-universal
-// @version      1.13.3
+// @version      1.13.4
 // @description  Transforma vídeos estáticos, embeds e players antigos (JW Player, iframes, HTML5) em miniatura flutuante ao rolar a página. Arrastável e redimensionável. Roda também dentro de iframes para medir o vídeo real e cortar bordas pretas.
 // @author       Fabricio1949
 // @homepageURL  https://github.com/Fabricio1949/player-flutuante-universal
@@ -1181,6 +1181,11 @@
 
     // Reúne vídeos/iframes da página, inclusive dentro de shadow roots abertos
     function collectMedia(root, out) {
+        // O próprio elemento pode ser o host do shadow DOM que contém o
+        // vídeo (ex.: .powa-shadow do player Arc/Estadão): sem isto ele
+        // era tratado como overlay de controles e escalado inteiro,
+        // vídeo junto, deixando faixa preta na miniatura.
+        if (root.shadowRoot) collectMedia(root.shadowRoot, out);
         root.querySelectorAll('video, iframe, object, embed').forEach(e => out.push(e));
         root.querySelectorAll('*').forEach(e => {
             if (e.shadowRoot) collectMedia(e.shadowRoot, out);
