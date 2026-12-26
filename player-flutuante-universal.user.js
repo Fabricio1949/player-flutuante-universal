@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Player Flutuante Universal (Sticky Mini-Player)
 // @namespace    https://github.com/Fabricio1949/player-flutuante-universal
-// @version      1.12
+// @version      1.13
 // @description  Transforma vídeos estáticos, embeds e players antigos (JW Player, iframes, HTML5) em miniatura flutuante ao rolar a página. Arrastável e redimensionável. Roda também dentro de iframes para medir o vídeo real e cortar bordas pretas.
 // @author       Fabricio1949
 // @homepageURL  https://github.com/Fabricio1949/player-flutuante-universal
@@ -288,8 +288,7 @@
         requestAnimationFrame(() => {
             compactQueued = false;
             if (!activeTarget) return;
-            hideExtraButtons(activeTarget, activeTarget.getBoundingClientRect());
-            compactControls(activeTarget, activeTarget.getBoundingClientRect());
+            cleanAndCompact(activeTarget);
             postFloat(activeTarget, true);
         });
     }
@@ -477,8 +476,11 @@
         if (el.tagName !== 'VIDEO') return el;
         const r = el.getBoundingClientRect();
         let best = el;
-        for (let i = 0; i < 4; i++) {
-            const p = best.parentElement;
+        for (let i = 0; i < 6; i++) {
+            // Atravessa shadow roots: players como o da BBC (smp-toucan-player)
+            // têm o <video> num shadow root e os controles em outro; parar no
+            // vídeo fazia a miniatura flutuar sem controle nenhum.
+            const p = parentOrHost(best);
             if (!p || p === document.body || p === document.documentElement) break;
             const pr = p.getBoundingClientRect();
             if (pr.width > r.width * 1.1 + 10 || pr.height > r.height * 1.25 + 40) break;
@@ -490,7 +492,8 @@
 
     function videoOf(target) {
         if (!target) return null;
-        return target.tagName === 'VIDEO' ? target : target.querySelector('video');
+        if (target.tagName === 'VIDEO') return target;
+        return collectMedia(target, []).find(m => m.tagName === 'VIDEO') || null;
     }
 
     // ---------- Corte automático das bordas pretas ----------
@@ -825,7 +828,9 @@
                 !candidates.some(o => o !== c && c.el.contains(o.el)));
         // Overlay que deixou de ser o escolhido: desfaz p/ não somar escalas.
         scaledOverlays.forEach((rec, el) => {
-            if (!chosen.some(c => c.el === el)) {
+            // Só desfaz overlays desta raiz (controles podem estar em
+            // shadow roots diferentes do mesmo player).
+            if (el.getRootNode() === root && !chosen.some(c => c.el === el)) {
                 if (rec.style) el.setAttribute('style', rec.style);
                 else el.removeAttribute('style');
                 scaledOverlays.delete(el);
@@ -1102,6 +1107,27 @@
         return out;
     }
 
+    // Raízes pesquisáveis do alvo: ele próprio + shadow roots internos
+    // (controles de players em web components moram lá dentro).
+    function collectRoots(root, out) {
+        out = out || [];
+        if (!out.includes(root)) out.push(root);
+        if (root.shadowRoot) collectRoots(root.shadowRoot, out);
+        root.querySelectorAll && root.querySelectorAll('*').forEach(e => {
+            if (e.shadowRoot) collectRoots(e.shadowRoot, out);
+        });
+        return out;
+    }
+
+    function cleanAndCompact(target) {
+        if (!target) return;
+        const area = target.getBoundingClientRect();
+        collectRoots(target).forEach(root => {
+            hideExtraButtons(root, area);
+            compactControls(root, area);
+        });
+    }
+
     // O CSS da miniatura precisa existir também dentro do shadow root do vídeo
     function ensureStyleIn(root) {
         if (root === document || styledRoots.has(root)) return;
@@ -1128,7 +1154,8 @@
     }
 
     function containsIframe(target) {
-        return target.tagName === 'IFRAME' || !!target.querySelector('iframe');
+        return target.tagName === 'IFRAME' ||
+            collectMedia(target, []).some(m => m.tagName === 'IFRAME');
     }
 
     // Recalcula os containing blocks do player e da barra. Se um ancestral
@@ -1152,7 +1179,8 @@
 
     // Mover um elemento de lugar pausa vídeos: guarda quais tocavam e retoma
     function moveElement(target, doMove) {
-        const videos = target.tagName === 'VIDEO' ? [target] : Array.from(target.querySelectorAll('video'));
+        const videos = target.tagName === 'VIDEO' ? [target]
+            : collectMedia(target, []).filter(m => m.tagName === 'VIDEO');
         const playing = videos.filter(v => !v.paused && !v.ended);
         doMove();
         playing.forEach(v => {
@@ -1266,6 +1294,7 @@
             movedToBody = true;
         } else {
             ensureStyleIn(target.getRootNode());
+            collectRoots(target).forEach(r => ensureStyleIn(r));
         }
         updateContainingBlocks();
         target.classList.add('us-floating-player');
@@ -1274,7 +1303,7 @@
         // script. Fixa inline !important e restaura ao desativar.
         originalInnerStyles = new Map();
         if (target.tagName !== 'VIDEO' && target.tagName !== 'IFRAME') {
-            target.querySelectorAll('video, iframe, object, embed').forEach(m => {
+            collectMedia(target, []).forEach(m => {
                 originalInnerStyles.set(m, m.getAttribute('style') || '');
                 m.style.setProperty('width', '100%', 'important');
                 m.style.setProperty('height', '100%', 'important');
@@ -1288,8 +1317,7 @@
         bar.style.setProperty('display', 'flex', 'important');
         applyLayout();
         // Botões extras dentro do container (quando o alvo não é o iframe)
-        hideExtraButtons(target, target.getBoundingClientRect());
-        compactControls(target, target.getBoundingClientRect());
+        cleanAndCompact(target);
         postFloat(target, true);
     }
 
@@ -1457,8 +1485,7 @@
         refreshRatio();
         // Site pode inserir o botão extra depois que já flutuou: revarre.
         if (activeTarget) {
-            hideExtraButtons(activeTarget, activeTarget.getBoundingClientRect());
-            compactControls(activeTarget, activeTarget.getBoundingClientRect());
+            cleanAndCompact(activeTarget);
         }
         postFloat(activeTarget, true);
     }, 1500);
