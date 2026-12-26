@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Player Flutuante Universal (Sticky Mini-Player)
 // @namespace    https://github.com/Fabricio1949/player-flutuante-universal
-// @version      1.13
+// @version      1.13.1
 // @description  Transforma vídeos estáticos, embeds e players antigos (JW Player, iframes, HTML5) em miniatura flutuante ao rolar a página. Arrastável e redimensionável. Roda também dentro de iframes para medir o vídeo real e cortar bordas pretas.
 // @author       Fabricio1949
 // @homepageURL  https://github.com/Fabricio1949/player-flutuante-universal
@@ -790,8 +790,12 @@
     // acontece ao encolher cada botão isolado mantendo os offsets originais.
     function scaleOverlays(root, areaRect, factor) {
         const candidates = [];
-        root.querySelectorAll('div, section').forEach(el => {
+        // div/section e também web components de controles (ex.:
+        // <smp-video-layout part="controls"> da BBC), que são o overlay
+        // inteiro do player mas não são div.
+        root.querySelectorAll('div, section, [part]').forEach(el => {
             if (el.querySelector('video, iframe')) return;
+            if (collectMedia(el, []).length) return;
             const rec = scaledOverlays.get(el);
             if (rec) { // já escalado: mantém (geometria atual é a visual)
                 candidates.push({ el, r: { width: rec.w, height: rec.h }, full: rec.full,
@@ -808,12 +812,18 @@
                 Math.abs(r.bottom - areaRect.bottom) < areaRect.height * 0.25;
             if (!full && !bottomBar) return;
             if (overlaps(r, areaRect) < r.width * r.height * 0.5) return;
-            const controls = el.querySelectorAll(
+            const controlSel =
                 'button, [role="button"], [class*="btn"], [class*="button"], ' +
                 '[class*="icon"], [class*="control"], [aria-label], ' +
-                '[class*="progress"], [class*="seek"], [class*="slider"], input[type="range"]');
-            if (controls.length < 2) return;
-            candidates.push({ el, r, full, controlCount: controls.length });
+                '[class*="progress"], [class*="seek"], [class*="slider"], input[type="range"]';
+            let controlCount = el.querySelectorAll(controlSel).length;
+            if (el.shadowRoot) {
+                collectRoots(el).forEach(r2 => {
+                    if (r2 !== el) controlCount += r2.querySelectorAll(controlSel).length;
+                });
+            }
+            if (controlCount < 2) return;
+            candidates.push({ el, r, full, controlCount });
         });
         // Overlay de tela cheia (ex.: .jw-controls, com ícones centrais +
         // barra inferior) tem prioridade sobre a barra interna sozinha:
@@ -876,6 +886,14 @@
     }
     function compactControls(root, areaRect) {
         if (!root || !areaRect || areaRect.width < 50) return 0;
+        // Overlay inteiro já escalado numa raiz ancestral (ex.: o
+        // <smp-video-layout> da BBC): não encolher os botões de novo
+        // dentro do shadow root dele, senão desproporciona tudo.
+        for (const el of scaledOverlays.keys()) {
+            if (el.getRootNode() !== root &&
+                overlaps(el.getBoundingClientRect(), areaRect) >
+                    areaRect.width * areaRect.height * 0.8) return 1;
+        }
         const factor = controlScale(areaRect.width);
         if (factor >= 0.99) { restoreCompactControls(); return 0; }
         // Overlay inteiro primeiro: se achou, ele já resolve botões, barra
